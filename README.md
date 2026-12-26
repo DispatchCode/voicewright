@@ -1,5 +1,8 @@
 # Voicewright
 
+> **Note**
+> This code is entirely (or almost) generated with an LLM.
+
 A small desktop program that shows what your voice is doing while you speak:
 pitch, resonance, vocal weight, and the moments when you slip out of the range
 you are aiming for. It was written for voice training.
