@@ -1,0 +1,61 @@
+name: Check
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    # Linux and Windows with MinGW, used for the released programs, must pass. The others
+    # show problems without stopping a pull request.
+    continue-on-error: ${{ matrix.optional }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux, os: ubuntu-24.04, optional: false }
+          - name: Windows (MinGW)
+            os: windows-latest
+            optional: false
+            options: -G Ninja -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++
+          - { name: Windows (Visual Studio), os: windows-latest, optional: true }
+          - { name: macOS, os: macos-latest, optional: true }
+    defaults:
+      run:
+        shell: bash # stops at the first error, pipes included
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install the window system libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl1-mesa-dev libx11-dev libxrandr-dev libxinerama-dev \
+            libxcursor-dev libxi-dev
+
+      - name: Build
+        run: |
+          cmake -B build ${{ matrix.options }}
+          cmake --build build --config Release --parallel 4 2>&1 | tee build.log
+
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: No warnings from our files
+        if: runner.os == 'Linux'
+        run: "! grep -E \"^$PWD/(src|tests|tools)/.*warning:\" build.log"
+
+  format:
+    name: Formatting
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: git ls-files '*.c' '*.h' | xargs clang-format-18 --dry-run -Werror

@@ -1,0 +1,8 @@
+bin/
+build*/
+
+# Personal voice data written by the program
+voicewright_*.csv
+voicewright_reference.txt
+voicewright_layout.txt
+voice-model*/
