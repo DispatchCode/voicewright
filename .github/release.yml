@@ -1,15 +1,41 @@
 name: Release
 
-# Pushing a tag such as v1.10.0 builds the programs and prepares a draft release.
+# Started by hand from the Actions page. It builds the programs and prepares a draft release
+# for the version in CMakeLists.txt. GitHub creates the tag when the draft is published.
 on:
-  push:
-    tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-24.04
+    outputs:
+      number: ${{ steps.read.outputs.number }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Read the version
+        id: read
+        run: |
+          number=$(sed -nE 's/^project\(voicewright VERSION ([0-9.]+) .*/\1/p' CMakeLists.txt)
+          test -n "$number"
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+
+      - name: It must not have been released already
+        env:
+          VERSION: ${{ steps.read.outputs.number }}
+        run: |
+          tags=$(git ls-remote --tags origin "refs/tags/v$VERSION")
+          if [ -n "$tags" ]; then
+            echo "::error::v$VERSION already exists: change the version in CMakeLists.txt"
+            exit 1
+          fi
+
   build:
+    needs: version
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -31,9 +57,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: The tag must match the version in CMakeLists.txt
-        run: grep -qF "project(voicewright VERSION ${GITHUB_REF_NAME#v} " CMakeLists.txt
-
       - name: Install the window system libraries
         if: runner.os == 'Linux'
         run: |
@@ -50,8 +73,10 @@ jobs:
         run: ctest --test-dir build -C Release --output-on-failure
 
       - name: Package
+        env:
+          VERSION: ${{ needs.version.outputs.number }}
         run: |
-          folder="voicewright-${GITHUB_REF_NAME#v}-${{ matrix.name }}"
+          folder="voicewright-$VERSION-${{ matrix.name }}"
           mkdir "$folder"
           strip bin/*
           cp bin/* README.md LICENSE assets/LICENSE-DejaVu.txt "$folder"
@@ -65,7 +90,7 @@ jobs:
 
   publish:
     name: Draft release
-    needs: build
+    needs: [version, build]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -77,8 +102,9 @@ jobs:
       - name: Create the draft
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.number }}
         run: |
           sha256sum voicewright-* > SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" voicewright-* SHA256SUMS.txt \
-            --repo "$GITHUB_REPOSITORY" --draft --verify-tag --generate-notes \
-            --title "Voicewright ${GITHUB_REF_NAME#v}"
+          gh release create "v$VERSION" voicewright-* SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --generate-notes \
+            --title "Voicewright $VERSION"
