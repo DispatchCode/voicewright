@@ -1,0 +1,84 @@
+name: Release
+
+# Pushing a tag such as v1.10.0 builds the programs and prepares a draft release.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        include:
+          # An old system, because a program only runs on systems at least as recent as
+          # the one it was built on.
+          - { name: linux-x86_64, os: ubuntu-22.04, archive: tar.gz, tar: czf }
+          - name: windows-x86_64
+            os: windows-latest
+            archive: zip
+            tar: cf
+            format: --format=zip
+            options: -G Ninja -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: The tag must match the version in CMakeLists.txt
+        run: grep -qF "project(voicewright VERSION ${GITHUB_REF_NAME#v} " CMakeLists.txt
+
+      - name: Install the window system libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl1-mesa-dev libx11-dev libxrandr-dev libxinerama-dev \
+            libxcursor-dev libxi-dev
+
+      - name: Build
+        run: |
+          cmake -B build ${{ matrix.options }}
+          cmake --build build --config Release --parallel 4
+
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Package
+        run: |
+          folder="voicewright-${GITHUB_REF_NAME#v}-${{ matrix.name }}"
+          mkdir "$folder"
+          strip bin/*
+          cp bin/* README.md LICENSE assets/LICENSE-DejaVu.txt "$folder"
+          cmake -E tar ${{ matrix.tar }} "$folder.${{ matrix.archive }}" ${{ matrix.format }} "$folder"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}
+          path: voicewright-*.${{ matrix.archive }}
+          if-no-files-found: error
+
+  publish:
+    name: Draft release
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
+
+      - name: Create the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum voicewright-* > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" voicewright-* SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --draft --verify-tag --generate-notes \
+            --title "Voicewright ${GITHUB_REF_NAME#v}"
